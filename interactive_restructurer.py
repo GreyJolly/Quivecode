@@ -290,13 +290,11 @@ def run_commands_via_human(commands: str, root: Path) -> str:
 
 def confirm_gate(phase: str) -> bool:
     while True:
-        ans = input(f"\n\033[1;32m[GATE]\033[0m Approve phase '{phase}'? [y/n/r=review] ").strip().lower()
+        ans = input(f"\n\033[1;32m[GATE]\033[0m Approve phase '{phase}'? [y/n] ").strip().lower()
         if ans == "y":
             return True
         if ans == "n":
             return False
-        if ans == "r":
-            print("Review docs/ outputs for this phase, then re-answer.")
 
 # ---------- Response parsing ----------
 
@@ -501,15 +499,15 @@ def main():
 
     llm = get_client(args.llm, model=args.model)
 
-    for phase_name, instr_filename in PHASES:
-        if phase_name in state.completed_phases:
-            print(f"\033[0;90m[skip] {phase_name} already complete\033[0m")
-            continue
-        instr_file = instr_dir / instr_filename
-        if not instr_file.exists():
-            print(f"ERROR: missing instruction file {instr_file}")
-            sys.exit(1)
-        run_phase(phase_name, instr_file, root, llm, state, state_path)
+    for phase_name, instr_filename, code_allowed in PHASES:
+            if phase_name in state.completed_phases:
+                print(f"\033[0;90m[skip] {phase_name} already complete\033[0m")
+                continue
+            instr_file = instr_dir / instr_filename
+            if not instr_file.exists():
+                print(f"ERROR: missing instruction file {instr_file}")
+                sys.exit(1)
+            run_phase(phase_name, instr_file, root, llm, state, state_path, code_allowed)
 
     print("\n\033[1;32mPipeline complete.\033[0m")
 
