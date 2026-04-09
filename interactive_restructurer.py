@@ -343,7 +343,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True, help="Project root")
     ap.add_argument("--instructions", required=True, help="Dir containing phase instruction .md files")
-    ap.add_argument("--llm", default="claude", help="LLM client: claude | dummy")
+    ap.add_argument("--llm", default="dummy", help="LLM client: claude | dummy")
     ap.add_argument("--model", default=None, help="Model name (client-specific)")
     ap.add_argument("--resume", action="store_true")
     args = ap.parse_args()
