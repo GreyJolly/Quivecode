@@ -18,13 +18,14 @@ from llms.base import LLMClient
 # ---------- Phase definitions ----------
 
 PHASES = [
-    ("00-intake",          "00-orchestrator.md"),
-    ("01-reconnaissance",  "01-reconnaissance.md"),
-    ("02-characterization","02-characterization.md"),
-    ("03-stabilization",   "03-stabilization.md"),
-    ("04-refactoring",     "04-refactoring.md"),
-    ("05-hardening",       "05-production-hardening.md"),
-    ("06-release",         "release-readiness.md"),
+    # (name, instruction filename, code changes allowed?)
+    ("00-intake",          "00-orchestrator.md",        False),
+    ("01-reconnaissance",  "01-reconnaissance.md",      False),
+    ("02-characterization","02-characterization.md",    False),
+    ("03-stabilization",   "03-stabilization.md",       True),
+    ("04-refactoring",     "04-refactoring.md",         True),
+    ("05-hardening",       "05-production-hardening.md", True),
+    ("06-release",         "release-readiness.md",      False),
 ]
 
 SYSTEM_PROMPT = """You are driving one phase of a vibe-code-to-production pipeline.
@@ -37,23 +38,44 @@ with this schema:
 
 ```json
 {
-  "files": {"docs/relative/path.md": "full file content", ...},
+  "docs": {"docs/relative/path.md": "full file content", ...},
+  "code_changes": [
+    {"action": "write", "path": "src/foo.py", "content": "full file content"},
+    {"action": "delete", "path": "src/old.py"},
+    {"action": "rename", "from": "src/a.py", "to": "src/b.py"}
+  ],
   "questions": ["question for the human", ...],
   "commands": "bash script to run, or empty string",
   "done": false
 }
 ```
 
-Rules:
-- `files`: markdown artifacts to write this turn. Paths relative to project root.
+Channels:
+- `docs`: Markdown phase artifacts. Paths MUST be under `docs/`. This is where every
+  phase writes its required outputs (recon notes, scenarios, decisions, runbook, etc.).
+- `code_changes`: modifications to the target repository's source code. Permitted ONLY
+  in phases 03 (stabilization), 04 (refactoring), and 05 (hardening). A rejected
+  code_change does not abort the turn — the orchestrator will tell you which entries
+  were rejected and you should correct or drop them on the next turn.
+  - `write` creates or overwrites a file with the full content (no partial patches).
+  - `delete` removes a file. Use this when splitting a module and the original is gone.
+  - `rename` moves a file. Combine with a subsequent `write` on the destination if the
+    content also changes.
+  - Paths must be OUTSIDE `docs/` and inside the repo root.
 - `questions`: ask the human only when blocked on information you cannot get from the repo.
-- `commands`: if you need tests/scanners/etc. run, put a bash script here. The human will
-  execute it and you will receive stdout+stderr on the next turn. Leave empty otherwise.
+- `commands`: bash script the human will run (tests, scanners, mutation experiments).
+  You receive stdout+stderr on the next turn. Leave empty when not needed.
 - `done`: true only when the phase's exit criteria are fully met and all required
   Markdown outputs for this phase have been written.
+
+Rules:
 - You may take multiple turns. Use tools freely to inspect the repo before writing.
-- When `done` is true, still include any final `files` and leave questions/commands empty.
+- When `done` is true, leave questions and commands empty. Final `docs` and
+  `code_changes` are allowed on the done turn.
 - If questions OR commands are non-empty, `done` must be false.
+- Any field you don't need can be omitted or empty. An empty object/array is fine.
+- Code changes are batch-reviewed by the human at the end-of-phase gate, not per-turn.
+  The human uses git to revert if a phase is rejected — assume git is the rollback mechanism.
 """
 
 # ---------- Tools exposed to the LLM ----------
@@ -144,6 +166,85 @@ def run_tool(name: str, args: dict, root: Path) -> str:
     except Exception as e:
         return f"ERROR: {e}"
 
+# ---------- Path classification ----------
+
+def _is_under_docs(root: Path, rel: str) -> bool:
+    try:
+        p = _safe_path(root, rel)
+    except ValueError:
+        return False
+    docs = (root / "docs").resolve()
+    return p == docs or docs in p.parents
+
+def apply_docs(root: Path, docs: dict[str, str]) -> list[str]:
+    """Write markdown artifacts. Paths must be under docs/. Returns list of written rels."""
+    written = []
+    for rel, content in docs.items():
+        if not _is_under_docs(root, rel):
+            raise ValueError(f"docs entry outside docs/: {rel}")
+        out = _safe_path(root, rel)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(content)
+        written.append(rel)
+    return written
+
+def apply_code_changes(root: Path, changes: list[dict],
+                        code_allowed: bool, phase: str) -> tuple[list[str], list[str]]:
+    """Apply code_changes entries. Returns (applied_descriptions, rejection_reasons).
+    Rejections are returned so the orchestrator can feed them back to the LLM; the
+    rest of the turn is not aborted."""
+    applied: list[str] = []
+    rejections: list[str] = []
+    log_path = root / "docs" / ".code_changes.log"
+    log_path.parent.mkdir(exist_ok=True)
+
+    for i, ch in enumerate(changes):
+        try:
+            if not code_allowed:
+                raise ValueError(f"phase {phase} does not permit code_changes")
+            action = ch.get("action")
+            if action == "write":
+                rel = ch["path"]
+                if _is_under_docs(root, rel):
+                    raise ValueError(f"write path is under docs/: {rel}")
+                p = _safe_path(root, rel)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(ch["content"])
+                desc = f"write {rel}"
+            elif action == "delete":
+                rel = ch["path"]
+                if _is_under_docs(root, rel):
+                    raise ValueError(f"delete path is under docs/: {rel}")
+                p = _safe_path(root, rel)
+                if not p.exists():
+                    raise ValueError(f"delete target does not exist: {rel}")
+                if p.is_dir():
+                    raise ValueError(f"refusing to delete directory: {rel}")
+                p.unlink()
+                desc = f"delete {rel}"
+            elif action == "rename":
+                src_rel = ch["from"]
+                dst_rel = ch["to"]
+                if _is_under_docs(root, src_rel) or _is_under_docs(root, dst_rel):
+                    raise ValueError(f"rename involves docs/ path: {src_rel} -> {dst_rel}")
+                src = _safe_path(root, src_rel)
+                dst = _safe_path(root, dst_rel)
+                if not src.exists():
+                    raise ValueError(f"rename source does not exist: {src_rel}")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                src.rename(dst)
+                desc = f"rename {src_rel} -> {dst_rel}"
+            else:
+                raise ValueError(f"unknown action: {action!r}")
+
+            applied.append(desc)
+            with log_path.open("a") as f:
+                f.write(f"{phase}\t{desc}\n")
+        except Exception as e:
+            rejections.append(f"[{i}] {ch} -> REJECTED: {e}")
+
+    return applied, rejections
+
 # ---------- State ----------
 
 @dataclass
@@ -212,7 +313,7 @@ def extract_structured(text: str) -> dict | None:
 # ---------- Phase loop ----------
 
 def build_initial_user_message(phase_name: str, instruction_file: Path, root: Path,
-                                completed: list[str]) -> str:
+                                completed: list[str], code_allowed: bool) -> str:
     instructions = instruction_file.read_text()
     docs_dir = root / "docs"
     if docs_dir.exists():
@@ -222,6 +323,10 @@ def build_initial_user_message(phase_name: str, instruction_file: Path, root: Pa
     else:
         docs_listing = "(no docs/ dir yet)"
 
+    code_note = ("Code changes ARE permitted in this phase via the `code_changes` channel."
+                 if code_allowed else
+                 "Code changes are NOT permitted in this phase. Use only the `docs` channel.")
+
     return f"""# Phase: {phase_name}
 
 ## Completed phases
@@ -229,6 +334,9 @@ def build_initial_user_message(phase_name: str, instruction_file: Path, root: Pa
 
 ## Prior phase outputs available (use read_file)
 {docs_listing}
+
+## Code change permission
+{code_note}
 
 ## Phase instructions
 {instructions}
@@ -240,15 +348,17 @@ Begin. Inspect what you need, then produce the phase artifacts per the structure
 """
 
 def run_phase(phase_name: str, instr_file: Path, root: Path,
-              llm: LLMClient, state: State, state_path: Path) -> None:
-    print(f"\n\033[1;35m=== PHASE: {phase_name} ===\033[0m")
+              llm: LLMClient, state: State, state_path: Path,
+              code_allowed: bool) -> None:
+    print(f"\n\033[1;35m=== PHASE: {phase_name} ===\033[0m"
+          f"{' (code changes allowed)' if code_allowed else ''}")
 
     if state.current_phase != phase_name or not state.transcript:
         state.current_phase = phase_name
         state.transcript = [{
             "role": "user",
             "content": build_initial_user_message(
-                phase_name, instr_file, root, state.completed_phases),
+                phase_name, instr_file, root, state.completed_phases, code_allowed),
         }]
         state.save(state_path)
 
@@ -293,15 +403,28 @@ def run_phase(phase_name: str, instr_file: Path, root: Path,
             state.save(state_path)
             continue
 
-        for rel, content in (structured.get("files") or {}).items():
-            out = _safe_path(root, rel)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(content)
-            print(f"  \033[0;32m[wrote]\033[0m {rel}")
+        for rel in apply_docs(root, structured.get("docs") or {}):
+            print(f"  \033[0;32m[docs]\033[0m {rel}")
+
+        applied, rejections = apply_code_changes(
+            root, structured.get("code_changes") or [], code_allowed, phase_name)
+        for desc in applied:
+            print(f"  \033[0;33m[code]\033[0m {desc}")
+        for rej in rejections:
+            print(f"  \033[0;31m[reject]\033[0m {rej}")
 
         questions = structured.get("questions") or []
         commands = (structured.get("commands") or "").strip()
         done = bool(structured.get("done"))
+
+        # If any code_changes were rejected, tell the model and loop.
+        if rejections:
+            state.transcript.append({"role": "user", "content":
+                "Some code_changes entries were rejected and NOT applied:\n"
+                + "\n".join(rejections)
+                + "\nCorrect or drop them on the next turn. Other outputs were accepted."})
+            state.save(state_path)
+            continue
 
         if commands:
             output = run_commands_via_human(commands, root)
@@ -321,6 +444,19 @@ def run_phase(phase_name: str, instr_file: Path, root: Path,
 
         if done:
             state.save(state_path)
+            # Summarize code changes for the gate review.
+            log_path = root / "docs" / ".code_changes.log"
+            if code_allowed and log_path.exists():
+                phase_changes = [
+                    line.split("\t", 1)[1].rstrip()
+                    for line in log_path.read_text().splitlines()
+                    if line.startswith(phase_name + "\t")
+                ]
+                if phase_changes:
+                    print(f"\n\033[1;33m[code changes this phase: {len(phase_changes)}]\033[0m")
+                    for c in phase_changes:
+                        print(f"  {c}")
+                    print("Review with: git status / git diff before approving.")
             if confirm_gate(phase_name):
                 state.completed_phases.append(phase_name)
                 state.current_phase = None

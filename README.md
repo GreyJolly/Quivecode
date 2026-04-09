@@ -28,17 +28,17 @@ instructions/
 The instruction files are the "program" the orchestrator executes. Editing them changes the pipeline's behavior without touching code.
 
 ## Phases
-
-| # | Phase | Outputs | Gate |
-|---|---|---|---|
-| 0 | Intake | `00-project-brief.md`, `00-phase-status.md` | Scope confirmed |
-| 1 | Reconnaissance | `01-recon.md`, `01-risks.md` | System understood, P0/P1 risks triaged |
-| 2 | Characterization | `02-test-strategy.md`, `02-scenarios.md`, `02-mutation-report.md` | Baselines approved + mutation check passes |
-| 3 | Stabilization | `03-stabilization-plan.md`, `03-change-log.md` | Seams added, characterization still passes |
-| 4 | Refactoring | `04-domain.md`, `04-decisions.md` | Domain model approved, characterization still passes |
-| 5 | Hardening | `05-security.md`, `05-config.md`, `05-operations.md` | P0 security resolved or explicitly accepted |
-| 6 | Release | `06-release-checklist.md`, `06-runbook.md`, `06-architecture.md` | Human signs go/no-go |
-
+ 
+| # | Phase | Outputs | Code changes | Gate |
+|---|---|---|---|---|
+| 0 | Intake | `00-project-brief.md`, `00-phase-status.md` | no | Scope confirmed |
+| 1 | Reconnaissance | `01-recon.md`, `01-risks.md` | no | System understood, P0/P1 risks triaged |
+| 2 | Characterization | `02-test-strategy.md`, `02-scenarios.md`, `02-mutation-report.md` | no | Baselines approved + mutation check passes |
+| 3 | Stabilization | `03-stabilization-plan.md`, `03-change-log.md` | yes | Seams added, characterization still passes |
+| 4 | Refactoring | `04-domain.md`, `04-decisions.md` | yes | Domain model approved, characterization still passes |
+| 5 | Hardening | `05-security.md`, `05-config.md`, `05-operations.md` | yes | P0 security resolved or explicitly accepted |
+| 6 | Release | `06-release-checklist.md`, `06-runbook.md`, `06-architecture.md` | no | Human signs go/no-go |
+ 
 17 files total across all phases. Each phase reads the prior phase outputs before doing its own work.
 
 ## Install
@@ -79,21 +79,30 @@ State is stored in `<root>/docs/.pipeline_state.json`. Without `--resume`, the s
 | `--model` | client default | Model name passed to the client |
 | `--resume` | off | Continue from saved state instead of starting fresh |
 
-## How a phase runs
+How a phase runs
 
-1. The orchestrator builds an initial user message containing the phase name, the list of completed phases, a listing of prior `docs/*.md` outputs, and the full text of the phase instruction file.
-2. The LLM is given three tools: `read_file`, `list_dir`, and `grep`. It uses them to explore the target repo on demand.
-3. Each assistant turn must end with a fenced JSON block of the form:
-   ```json
-   {
-     "files": {"docs/path.md": "content", ...},
+The orchestrator builds an initial user message containing the phase name, the list of completed phases, a listing of prior docs/*.md outputs, and the full text of the phase instruction file.
+The LLM is given three tools: read_file, list_dir, and grep. It uses them to explore the target repo on demand.
+Each assistant turn must end with a fenced JSON block of the form:
+
+json   {
+     "docs": {"docs/path.md": "content", ...},
+     "code_changes": [
+       {"action": "write", "path": "src/foo.py", "content": "..."},
+       {"action": "delete", "path": "src/old.py"},
+       {"action": "rename", "from": "src/a.py", "to": "src/b.py"}
+     ],
      "questions": ["question for the human", ...],
      "commands": "bash script the human should run, or empty",
      "done": false
    }
-   ```
-4. The orchestrator writes any `files`, asks any `questions` interactively, and runs any `commands` via the human (see below).
-5. When the model emits `done: true`, the orchestrator presents the gate. The human approves (`y`), rejects with feedback (`n`), or asks to review first (`r`). Rejection loops the model back with the feedback attached.
+docs is restricted to paths under docs/. code_changes is restricted to
+paths outside docs/, and is only accepted during phases 03–05 — any entry
+in a phase that doesn't permit code changes is rejected and the model is told
+on the next turn. All accepted code changes are appended to
+docs/.code_changes.log and summarized at the phase gate.
+4. The orchestrator writes any docs, applies any permitted code_changes, asks any questions interactively, and runs any commands via the human (see below).
+5. When the model emits done: true, the orchestrator summarizes code changes made during the phase (if any) and presents the gate. The human approves (y), rejects with feedback (n), or asks to review first (r). Rejection loops the model back with the feedback attached.
 6. After approval, the phase is recorded as complete and the next phase starts with a fresh transcript.
 
 ## Human intervention

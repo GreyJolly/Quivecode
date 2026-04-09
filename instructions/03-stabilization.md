@@ -13,6 +13,8 @@ Make the code easier to test and change without altering behavior. Every change 
 ## Mindset
 Small, behavior-preserving changes only. After each meaningful change, the characterization suite must still pass. If it doesn't, revert and try a smaller step. The change log is the load-bearing artifact of this phase — it is what lets you and the human trust that nothing slipped.
 
+Code changes in this phase go through the `code_changes` channel (`write`, `delete`, `rename`). Every accepted change is logged and shown to the human at the gate. Doc artifacts go through the `docs` channel as usual.
+
 ## Investigation and Changes
 1. Identify hardcoded dependencies and side-effecting calls embedded in business logic.
 2. Extract injectable interfaces or parameters at the boundaries identified in recon. Add adapters where needed.
