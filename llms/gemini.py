@@ -1,8 +1,5 @@
 """Google Gemini implementation of LLMClient.
 
-Uses the google-genai SDK (`pip install google-genai`). Set GEMINI_API_KEY
-or GOOGLE_API_KEY in the environment.
-
 The orchestrator's transcript format is Anthropic-shaped: assistant turns contain
 `tool_use` blocks with IDs, user turns contain `tool_result` blocks referencing
 those IDs. Gemini's format is different: conversation is a list of Content
@@ -20,7 +17,7 @@ from .base import LLMClient, Response, TextBlock, ToolUseBlock
 
 
 class GeminiClient(LLMClient):
-    def __init__(self, model: str = "gemini-2.5-flash"):
+    def __init__(self, model: str = "gemini-2.5-flash-lite"):
         from google import genai
         self.genai = genai
         from google.genai import types
@@ -125,7 +122,15 @@ class GeminiClient(LLMClient):
 
     # ---------- Main entry ----------
 
+    # HTTP status codes worth retrying on. 503 = UNAVAILABLE (overloaded),
+    # 429 = RESOURCE_EXHAUSTED (rate limit), 500/504 = transient server errors.
+    _RETRY_CODES = {429, 500, 503, 504}
+    _AUTO_RETRIES = 4
+    _BASE_DELAY = 4.0  # seconds; doubles each retry
+
     def chat(self, system, messages, tools):
+        import time
+        from google.genai import errors as gerrors
         T = self.types
         gemini_contents = self._translate_messages(messages)
         gemini_tools = self._translate_tools(tools)
@@ -134,9 +139,41 @@ class GeminiClient(LLMClient):
             tools=gemini_tools,
             automatic_function_calling=T.AutomaticFunctionCallingConfig(disable=True),
         )
-        resp = self.client.models.generate_content(
-            model=self.model,
-            contents=gemini_contents,
-            config=config,
-        )
-        return self._translate_response(resp)
+
+        attempt = 0
+        while True:
+            try:
+                resp = self.client.models.generate_content(
+                    model=self.model,
+                    contents=gemini_contents,
+                    config=config,
+                )
+                return self._translate_response(resp)
+            except gerrors.APIError as e:
+                code = getattr(e, "code", None) or getattr(e, "status_code", None)
+                if code not in self._RETRY_CODES:
+                    raise
+                attempt += 1
+                if attempt <= self._AUTO_RETRIES:
+                    delay = self._BASE_DELAY * (2 ** (attempt - 1))
+                    print(f"\n\033[0;33m[gemini] transient error {code}: "
+                          f"{getattr(e, 'message', str(e))[:120]}\033[0m")
+                    print(f"\033[0;33m[gemini] auto-retry {attempt}/"
+                          f"{self._AUTO_RETRIES} in {delay:.0f}s...\033[0m")
+                    time.sleep(delay)
+                    continue
+                # Out of automatic retries. Ask the human.
+                print(f"\n\033[1;31m[gemini] {self._AUTO_RETRIES} automatic retries "
+                      f"exhausted. Last error: {code} {getattr(e, 'message', str(e))[:200]}\033[0m")
+                while True:
+                    ans = input("Retry? [r=retry now / w=wait 60s then retry / "
+                                "a=abort phase] ").strip().lower()
+                    if ans == "r":
+                        break
+                    if ans == "w":
+                        time.sleep(60)
+                        break
+                    if ans == "a":
+                        raise
+                # Reset the auto-retry counter so the human can keep nudging it.
+                attempt = 0

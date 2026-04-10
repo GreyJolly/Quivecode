@@ -10,6 +10,9 @@ def get_client(name: str, model: str | None = None) -> LLMClient:
     if name == "gemini":
         from .gemini import GeminiClient
         return GeminiClient(model=model or "gemini-2.5-flash")
+    if name == "llmgateway":
+        from .llmgateway import LLMGatewayClient
+        return LLMGatewayClient(model=model or "zai/glm-4.7-flash")
     if name == "dummy":
         from .dummy import DummyClient
         return DummyClient()
