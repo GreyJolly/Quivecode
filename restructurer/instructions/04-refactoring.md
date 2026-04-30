@@ -10,11 +10,13 @@ Improve structure and express the domain clearly while preserving verified behav
 - `docs/02-mutation-report.md`
 - `docs/03-stabilization-plan.md`
 - `docs/03-change-log.md`
+- `condensed/signatures.txt` — audit current naming and exports before proposing renames.
+- `condensed/deps.txt` — assess blast radius before any structural move.
 
 ## Mindset
 Name things, group things, simplify things. Each refactor is small and reviewable. Characterization runs after every change group. Any change that alters observable behavior is a separate, explicitly-approved decision — not a refactor.
 
-Code changes in this phase go through the `code_changes` channel. Splitting a module into multiple files is a common refactor here: emit `write` entries for each new file AND a `delete` entry for the original, in the same turn. Moving a file is a `rename`. Doc artifacts go through the `docs` channel.
+Splitting a module into multiple files is a common refactor here: emit `write` entries for each new file AND a `delete` entry for the original, in the same turn. Moving a file is a `rename`.
 
 ## Investigation and Changes
 1. Identify the core domain entities, value objects, invariants, and policies that the recon hinted at but the code does not name.

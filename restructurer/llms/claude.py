@@ -4,7 +4,7 @@ from .base import LLMClient
 
 
 class ClaudeClient(LLMClient):
-    def __init__(self, model: str = "claude-opus-4-5"):
+    def __init__(self, model: str):
         import anthropic
         self.client = anthropic.Anthropic()
         self.model = model

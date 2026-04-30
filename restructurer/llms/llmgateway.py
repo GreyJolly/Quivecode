@@ -11,7 +11,7 @@ class LLMGatewayClient(LLMClient):
     _AUTO_RETRIES = 4
     _BASE_DELAY = 4.0
 
-    def __init__(self, model: str = "zai/glm-4.7-flash"):
+    def __init__(self, model: str):
         from openai import OpenAI
         self.client = OpenAI(
             api_key=os.environ["LLM_GATEWAY_API_KEY"],

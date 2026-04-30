@@ -1,7 +1,6 @@
 """LLM client registry."""
 from .base import LLMClient
 
-
 def get_client(name: str, model: str | None = None) -> LLMClient:
     name = name.lower()
     if name == "claude":
@@ -16,4 +15,7 @@ def get_client(name: str, model: str | None = None) -> LLMClient:
     if name == "dummy":
         from .dummy import DummyClient
         return DummyClient()
+    if name == "webchat":
+        from .webchat import WebChatClient
+        return WebChatClient(model=model or "webchat")
     raise ValueError(f"unknown LLM client: {name}")

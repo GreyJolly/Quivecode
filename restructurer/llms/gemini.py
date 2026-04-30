@@ -17,7 +17,7 @@ from .base import LLMClient, Response, TextBlock, ToolUseBlock
 
 
 class GeminiClient(LLMClient):
-    def __init__(self, model: str = "gemini-2.5-flash-lite"):
+    def __init__(self, model: str):
         from google import genai
         self.genai = genai
         from google.genai import types
@@ -123,8 +123,8 @@ class GeminiClient(LLMClient):
     # ---------- Main entry ----------
 
     # HTTP status codes worth retrying on. 503 = UNAVAILABLE (overloaded),
-    # 429 = RESOURCE_EXHAUSTED (rate limit), 500/504 = transient server errors.
-    _RETRY_CODES = {429, 500, 503, 504}
+    # 500/504 = transient server errors.
+    _RETRY_CODES = {500, 503, 504}
     _AUTO_RETRIES = 4
     _BASE_DELAY = 4.0  # seconds; doubles each retry
 

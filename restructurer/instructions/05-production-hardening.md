@@ -13,8 +13,6 @@ Prepare the codebase for first deployment by addressing security, reliability, c
 ## Mindset
 This phase fixes the things that would actually hurt in production. Use the recon risk register as the agenda — do not invent new concerns. Every fix runs against characterization.
 
-Code changes in this phase go through the `code_changes` channel. Doc artifacts go through the `docs` channel.
-
 ## Investigation and Changes
 1. **Security and correctness**: review input handling, validation, auth/authz, secrets exposure, sensitive data paths, injection surfaces. Standardize error handling, retry, and timeout behavior. Fix every P0 from `01-risks.md`.
 2. **Config and secrets**: enumerate every required config value and secret, define how each is supplied per environment, flag anything currently hardcoded or unsafe.
