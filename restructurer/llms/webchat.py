@@ -83,48 +83,38 @@ def _fmt_messages(messages: list[dict]) -> str:
 _TOOL_FENCE_START = "```tool_calls"
 _TOOL_FENCE_END   = "```"
 
-
 def _parse_response(raw: str) -> Response:
-    """
-    Parse raw assistant text into a Response.
-
-    Tool calls are expected in one or more fenced blocks like:
-
-        ```tool_calls
-        [
-          {"name": "read_file", "input": {"path": "src/main.py"}}
-        ]
-        ```
-
-    Everything outside those blocks becomes TextBlock(s).
-    """
     blocks: list[Any] = []
     remainder = raw
 
-    while _TOOL_FENCE_START in remainder:
-        pre, _, rest = remainder.partition(_TOOL_FENCE_START)
-        fence_content, _, remainder = rest.partition(_TOOL_FENCE_END)
+    # Match ```tool_calls ... ``` where closing ``` is on its own line
+    pattern = re.compile(
+        r"```tool_calls\s*\n(.*?)\n```",
+        re.DOTALL
+    )
 
+    last_end = 0
+    for m in pattern.finditer(raw):
+        pre = raw[last_end:m.start()]
         if pre.strip():
             blocks.append(TextBlock(text=pre.strip()))
-
         try:
-            calls = json.loads(fence_content.strip())
+            calls = json.loads(m.group(1).strip())
             if not isinstance(calls, list):
                 calls = [calls]
             for call in calls:
-                blocks.append(
-                    ToolUseBlock(
-                        id=f"wc_{uuid.uuid4().hex[:8]}",
-                        name=call["name"],
-                        input=call.get("input", {}),
-                    )
-                )
+                blocks.append(ToolUseBlock(
+                    id=f"wc_{uuid.uuid4().hex[:8]}",
+                    name=call["name"],
+                    input=call.get("input", {}),
+                ))
         except (json.JSONDecodeError, KeyError) as exc:
-            blocks.append(TextBlock(text=f"[webchat: failed to parse tool block: {exc}]\n{fence_content}"))
+            blocks.append(TextBlock(text=f"[webchat: failed to parse tool block: {exc}]\n{m.group(1)}"))
+        last_end = m.end()
 
-    if remainder.strip():
-        blocks.append(TextBlock(text=remainder.strip()))
+    tail = raw[last_end:]
+    if tail.strip():
+        blocks.append(TextBlock(text=tail.strip()))
 
     if not blocks:
         blocks.append(TextBlock(text=""))

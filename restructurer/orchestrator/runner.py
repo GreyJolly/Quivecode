@@ -9,9 +9,8 @@ from pathlib import Path
 
 from llms import get_client
 from llms.base import LLMClient
-from .applicators import apply_docs, apply_doc_patches, apply_code_changes
 from .bundle import BUNDLE_MODULES, detect_and_run_bundle
-from .tools import TOOLS, run_tool
+from .tools import TOOLS, run_tool, READ_TOOLS, DOCS_TOOLS, CODE_TOOLS, CONTROL_TOOLS
 
 PHASES = [
     ("00-intake",          "00-orchestrator.md"),
@@ -26,8 +25,10 @@ PHASES = [
 SYSTEM_PROMPT = """\
 You are driving one phase of a vibe-code-to-production pipeline.
 
-You have tools to explore the target repository (read_file, list_dir, grep) and
-to read prior phase outputs already on disk under docs/.
+You have tools to explore the target repository (read_file, list_dir, grep),
+edit documentation (write_docs, replace_docs_section, append_docs),
+modify source code (write_code, delete_code, rename_code),
+and control the phase flow (ask_question, run_command, complete_phase).
 
 ## Precomputed orientation files
 
@@ -42,46 +43,27 @@ Prefer reading them over calling list_dir / read_file when they answer your ques
 | condensed/routes.txt | "What routes/pages exist?" (Next.js) |
 | condensed/all*.txt | Full source by category — open only when signatures are insufficient |
 
-Strategy: read filemap.txt + signatures.txt first for orientation; open full
-source files only when the body is required.
+## How to work
 
-## Structured output
+1. **Explore first**: Use read tools to understand the codebase
+2. **Document incrementally**: Use docs tools to record findings as you go
+3. **Make changes carefully**: Use code tools only when you're confident
+4. **Ask when stuck**: Use ask_question only when blocked on information the repo can't provide
+5. **Run commands sparingly**: Use run_command when you need build/test output
+6. **Complete when ready**: Use complete_phase only when ALL exit criteria are met
 
-At the end of EVERY assistant turn you must emit a single fenced json block
-with this schema:
+## Documentation strategy
+- Start by reading existing docs to understand what's already documented
+- Use replace_docs_section to update existing sections with new findings
+- Use append_docs to add new sections at the end
+- Use write_docs only for major rewrites of entire files
+- Write incrementally - one section at a time is better than one massive write
 
-```json
-{
-  "docs": {"docs/relative/path.md": "full file content", ...},
-  "docs_patches": [{"path": "docs/existing.md", "patch": [
-    {"type": "replace_section", "section_heading": "## Overview", "content": "..."},
-    {"type": "append", "content": "\\n## New Section\\n..."}
-  ]}],
-  "code_changes": [
-    {"action": "write",  "path": "src/foo.py", "content": "..."},
-    {"action": "delete", "path": "src/old.py"},
-    {"action": "rename", "from": "src/a.py", "to": "src/b.py"}
-  ],
-  "questions": ["question for the human"],
-  "commands": "bash script or empty string",
-  "done": false
-}
-```
-
-Channels:
-- `docs`: Markdown phase artifacts. Paths MUST be under `docs/`.
-- `code_changes`: modifications to the target repository's source code.
-  A rejected entry does not abort the turn — the orchestrator will tell you which
-  entries were rejected and you should correct or drop them on the next turn.
-- `questions`: ask the human only when blocked on something the repo cannot answer.
-- `commands`: bash script the human will run; you receive stdout+stderr next turn.
-- `done`: true only when the phase exit criteria are fully met.
-
-Rules:
-- When `done` is true, leave questions and commands empty.
-- If questions OR commands are non-empty, `done` must be false.
-- Write findings incrementally via `docs_patches`; only use `docs` for major rewrites.
-- Do not rely on re-reading elided tool results from earlier in the phase.
+## Rules
+- When you call complete_phase, you must NOT call any other tools in the same turn
+- If you call ask_question or run_command, you should typically wait for the response before making more changes
+- Always verify your code changes compile/run by checking existing patterns in the codebase
+- Prefer condensed/ orientation files over direct tool calls where possible
 """
 
 
@@ -137,47 +119,116 @@ def confirm_gate(phase: str) -> bool:
             return ans == "y"
 
 
-# ---------- Response parsing ----------
-
-def extract_structured(text: str) -> dict | None:
-    blocks = re.findall(r"```json\s*(.*?)```", text, re.DOTALL)
-    if not blocks:
-        return None
-    try:
-        return json.loads(blocks[-1])
-    except json.JSONDecodeError:
-        return None
-
-
 # ---------- Transcript compaction ----------
 
 def compact_transcript(transcript: list[dict], keep_last_n: int) -> list[dict]:
-    tool_idxs = [
+    """
+    Compacts old portions of the transcript to save context space.
+
+    Strategy:
+    - Keep the last N tool-using turns completely verbatim
+    - For older turns:
+      * KEEP read tool calls and their results (this is the LLM's memory of the codebase)
+      * ELIDE action tool results (docs/code edits, commands) since effects are on disk
+      * KEEP the text/thinking portions of assistant messages
+    - Never elide control tool exchanges (ask_question, complete_phase)
+    """
+    # Find indices of assistant messages that contain tool_use blocks
+    tool_turns = [
         i for i, m in enumerate(transcript)
         if m["role"] == "assistant"
         and isinstance(m["content"], list)
         and any(b.get("type") == "tool_use" for b in m["content"])
     ]
-    if len(tool_idxs) <= keep_last_n:
+
+    if len(tool_turns) <= keep_last_n:
         return transcript
 
-    protected = set(tool_idxs[-keep_last_n:])
-    protected |= {i + 1 for i in protected}
+    # Protected: the last N tool turns and their results
+    protected = set()
+    for idx in tool_turns[-keep_last_n:]:
+        protected.add(idx)
+        # Also protect the following tool_result message
+        if idx + 1 < len(transcript) and transcript[idx + 1]["role"] == "user":
+            protected.add(idx + 1)
 
     out: list[dict] = []
     for i, m in enumerate(transcript):
-        if i in protected or not isinstance(m["content"], list):
+        if i in protected:
+            # Keep recent turns completely verbatim
             out.append(m)
             continue
-        new_content, touched = [], False
-        for b in m["content"]:
-            if b.get("type") == "tool_result":
-                size = len(b.get("content", "")) if isinstance(b.get("content"), str) else len(str(b.get("content", "")))
-                new_content.append({"type": "tool_result", "tool_use_id": b["tool_use_id"], "content": f"[elided: {size} bytes]"})
-                touched = True
+
+        if m["role"] == "assistant" and isinstance(m["content"], list):
+            # Check if this contains tool_use blocks
+            tool_uses = [b for b in m["content"] if b.get("type") == "tool_use"]
+            if not tool_uses:
+                # Text-only assistant message - keep it
+                out.append(m)
+                continue
+
+            # Separate tool_uses into reads and actions
+            read_tools = []
+            action_tools = []
+            for tu in tool_uses:
+                if tu.get("name") in READ_TOOLS:
+                    read_tools.append(tu)
+                else:
+                    action_tools.append(tu)
+
+            if not action_tools:
+                # All reads - keep the full message with all tool_use blocks
+                out.append(m)
+            elif not read_tools:
+                # All actions, no reads - keep the tool_use blocks but they'll
+                # get elided results in the following user message
+                out.append(m)
             else:
-                new_content.append(b)
-        out.append({"role": m["role"], "content": new_content} if touched else m)
+                # Mixed: keep read tool_use blocks, keep action tool_use blocks
+                # (results handled in the following user message)
+                out.append(m)
+
+        elif m["role"] == "user" and isinstance(m["content"], list):
+            # Tool results message - corresponds to previous assistant's tool_use
+            # Check the previous assistant message to know which tools these results are for
+            if i - 1 in protected:
+                out.append(m)
+                continue
+
+            prev_assistant = transcript[i - 1] if i > 0 else None
+            action_tool_ids = set()
+            if prev_assistant and isinstance(prev_assistant.get("content"), list):
+                for b in prev_assistant["content"]:
+                    if b.get("type") == "tool_use" and b.get("name") not in READ_TOOLS:
+                        action_tool_ids.add(b.get("id"))
+
+            new_results = []
+            for result in m["content"]:
+                if result.get("tool_use_id") in action_tool_ids:
+                    # Elide action tool results
+                    action_name = "unknown"
+                    if prev_assistant:
+                        for b in prev_assistant["content"]:
+                            if b.get("id") == result.get("tool_use_id"):
+                                action_name = b.get("name", "unknown")
+                                break
+                    size = len(result.get("content", "")) if isinstance(result.get("content"), str) else len(str(result.get("content", "")))
+                    new_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": result["tool_use_id"],
+                        "content": f"[elided: {size} bytes from {action_name} - already applied]"
+                    })
+                else:
+                    # Keep read tool results verbatim - this is the LLM's memory!
+                    new_results.append(result)
+
+            if new_results:
+                out.append({"role": "user", "content": new_results})
+            # If all results were elided, skip this message entirely
+        else:
+            # Simple text messages - keep them
+            out.append(m)
+
     return out
 
 
@@ -207,7 +258,7 @@ def _build_initial_message(
         f"## Repository root\n"
         f"The project root is the current directory. Use list_dir with path \".\" to explore.\n"
         f"Prefer condensed/ orientation files over direct tool calls where possible.\n\n"
-        f"Begin. Inspect what you need, then produce the phase artifacts per the structured output schema.\n"
+        f"Begin. Inspect what you need, then produce the phase artifacts incrementally using the available tools.\n"
     )
 
 
@@ -242,65 +293,100 @@ def run_phase(
         if full_text.strip():
             print(f"\n\033[0;37m{full_text}\033[0m")
 
-        if tool_uses:
-            tool_results = []
-            for tu in tool_uses:
-                print(f"  \033[0;34m[tool]\033[0m {tu.name}({json.dumps(tu.input)})")
-                tool_results.append({"type": "tool_result", "tool_use_id": tu.id, "content": run_tool(tu.name, tu.input, root)})
-            state.transcript.append({"role": "user", "content": tool_results})
+        if not tool_uses:
+            # No tools called - ask LLM to use tools
+            state.transcript.append({"role": "user", "content": "Please use the available tools to make progress on this phase. Explore the repository, document findings, or mark the phase complete if ready."})
             state.save(state_path)
             continue
 
-        structured = extract_structured(full_text)
-        if structured is None:
-            state.transcript.append({"role": "user", "content": "No valid ```json block found. Emit the structured output block."})
-            state.save(state_path)
-            continue
+        # Process tool calls
+        tool_results = []
+        phase_complete = False
 
-        for rel in apply_docs(root, structured.get("docs") or {}):
-            print(f"  \033[0;32m[docs]\033[0m {rel}")
+        for tu in tool_uses:
+            tool_name = tu.name
+            tool_input = tu.input
 
-        patched, patch_rej = apply_doc_patches(root, structured.get("docs_patches") or [])
-        for desc in patched:
-            print(f"  \033[0;32m[docs patch]\033[0m {desc}")
+            if tool_name in READ_TOOLS:
+                print(f"  \033[0;34m[read]\033[0m {tool_name}({json.dumps(tool_input)})")
+                result = run_tool(tool_name, tool_input, root)
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tu.id,
+                    "content": result
+                })
 
-        applied, code_rej = apply_code_changes(root, structured.get("code_changes") or [], phase_name)
-        for desc in applied:
-            print(f"  \033[0;33m[code]\033[0m {desc}")
+            elif tool_name in DOCS_TOOLS:
+                print(f"  \033[0;32m[docs]\033[0m {tool_name}({json.dumps(tool_input)})")
+                result = run_tool(tool_name, tool_input, root)
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tu.id,
+                    "content": result
+                })
 
-        all_rej = code_rej + patch_rej
-        for rej in all_rej:
-            print(f"  \033[0;31m[reject]\033[0m {rej}")
+            elif tool_name in CODE_TOOLS:
+                print(f"  \033[0;33m[code]\033[0m {tool_name}({json.dumps(tool_input)})")
+                result = run_tool(tool_name, tool_input, root)
+                # Log code changes
+                log_path = root / "docs" / ".code_changes.log"
+                log_path.parent.mkdir(exist_ok=True)
+                desc = f"{tool_name} {tool_input.get('path', tool_input.get('from', '?'))}"
+                with log_path.open("a") as f:
+                    f.write(f"{phase_name}\t{desc}\n")
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tu.id,
+                    "content": result
+                })
 
-        if all_rej:
-            state.transcript.append({"role": "user", "content":
-                "Some entries were rejected and NOT applied:\n" + "\n".join(all_rej)
-                + "\nCorrect or drop them on the next turn. Other outputs were accepted."})
-            state.save(state_path)
-            continue
+            elif tool_name == "complete_phase":
+                print(f"  \033[0;35m[control]\033[0m complete_phase({json.dumps(tool_input)})")
+                phase_complete = True
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tu.id,
+                    "content": f"Phase completion requested with summary: {tool_input.get('summary', 'No summary provided')}"
+                })
 
-        questions = structured.get("questions") or []
-        commands  = (structured.get("commands") or "").strip()
-        done      = bool(structured.get("done"))
+            elif tool_name == "ask_question":
+                print(f"  \033[1;33m[ask]\033[0m {tool_input.get('question', 'No question')}")
+                answer = ask_human(tool_input["question"])
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tu.id,
+                    "content": f"Human response: {answer}"
+                })
 
-        if commands:
-            output = run_commands_via_human(commands, root)
-            state.transcript.append({"role": "user", "content": f"Command output:\n```\n{output}\n```"})
-            state.save(state_path)
-            continue
+            elif tool_name == "run_command":
+                commands = tool_input["commands"]
+                reason = tool_input.get("reason", "No reason provided")
+                print(f"  \033[1;36m[command]\033[0m {reason}")
+                output = run_commands_via_human(commands, root)
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tu.id,
+                    "content": f"Command output:\n```\n{output}\n```"
+                })
 
-        if questions:
-            answers = [f"Q: {q}\nA: {ask_human(q)}" for q in questions]
-            state.transcript.append({"role": "user", "content": "\n\n".join(answers)})
-            state.save(state_path)
-            continue
+            else:
+                result = run_tool(tool_name, tool_input, root)
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": tu.id,
+                    "content": result
+                })
 
-        if done:
+        state.transcript.append({"role": "user", "content": tool_results})
+        state.save(state_path)
+
+        if phase_complete:
+            # Gate check
             state.save(state_path)
             log_path = root / "docs" / ".code_changes.log"
             if log_path.exists():
                 phase_changes = [
-                    ln.split("\t", 1).rstrip()[1]
+                    ln.split("\t", 1)[1].strip()
                     for ln in log_path.read_text().splitlines()
                     if ln.startswith(phase_name + "\t")
                 ]
@@ -309,19 +395,21 @@ def run_phase(
                     for c in phase_changes:
                         print(f"  {c}")
                     print("Review with: git status / git diff before approving.")
+
             if confirm_gate(phase_name):
                 state.completed_phases.append(phase_name)
                 state.current_phase = None
                 state.transcript = []
                 state.save(state_path)
                 return
-            feedback = ask_human("Gate rejected. What needs to change?")
-            state.transcript.append({"role": "user", "content": f"Human rejected the gate. Feedback:\n{feedback}\nRevise and continue."})
-            state.save(state_path)
-            continue
-
-        state.transcript.append({"role": "user", "content": "Continue working on this phase."})
-        state.save(state_path)
+            else:
+                feedback = ask_human("Gate rejected. What needs to change?")
+                state.transcript.append({
+                    "role": "user",
+                    "content": f"Gate rejected. Human feedback:\n{feedback}\n\nPlease continue working on this phase and address the feedback."
+                })
+                state.save(state_path)
+                continue
 
 
 # ---------- Entry point ----------
@@ -336,7 +424,7 @@ def main() -> None:
     ap.add_argument("--model",        default=None)
     ap.add_argument("--resume",       action="store_true")
     ap.add_argument("--keep-tool-turns", type=int, default=5,
-                    help="Keep the last N tool-using turns verbatim; older results are elided.")
+                    help="Keep the last N tool-using turns verbatim; older action results are elided.")
     ap.add_argument("--skip-bundle",  action="store_true", help="Skip orientation file generation.")
     ap.add_argument("--bundle-module", default=None,
                     help="Force a specific bundle module: " + ", ".join(m.name for m in BUNDLE_MODULES))
