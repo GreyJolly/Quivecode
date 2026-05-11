@@ -17,16 +17,16 @@ import uuid
 from .base import LLMClient, Response, TextBlock, ToolUseBlock
 
 PHASE_OUTPUTS = {
-    "00-intake":           ["docs/00-project-brief.md", "docs/00-phase-status.md"],
-    "01-reconnaissance":   ["docs/01-recon.md", "docs/01-risks.md"],
+    "00-intake":           [".qv-pipeline/docs/00-project-brief.md", ".qv-pipeline/docs/00-phase-status.md"],
+    "01-reconnaissance":   [".qv-pipeline/docs/01-recon.md", ".qv-pipeline/docs/01-risks.md"],
     "02-characterization": [
-        "docs/02-test-strategy.md", "docs/02-scenarios.md", "docs/02-mutation-report.md",
+        ".qv-pipeline/docs/02-test-strategy.md", ".qv-pipeline/docs/02-scenarios.md", ".qv-pipeline/docs/02-mutation-report.md",
     ],
-    "03-stabilization":    ["docs/03-stabilization-plan.md", "docs/03-change-log.md"],
-    "04-refactoring":      ["docs/04-domain.md", "docs/04-decisions.md"],
-    "05-hardening":        ["docs/05-security.md", "docs/05-config.md", "docs/05-operations.md"],
+    "03-stabilization":    [".qv-pipeline/docs/03-stabilization-plan.md", ".qv-pipeline/docs/03-change-log.md"],
+    "04-refactoring":      [".qv-pipeline/docs/04-domain.md", ".qv-pipeline/docs/04-decisions.md"],
+    "05-hardening":        [".qv-pipeline/docs/05-security.md", ".qv-pipeline/docs/05-config.md", ".qv-pipeline/docs/05-operations.md"],
     "06-release":          [
-        "docs/06-release-checklist.md", "docs/06-runbook.md", "docs/06-architecture.md",
+        ".qv-pipeline/docs/06-release-checklist.md", ".qv-pipeline/docs/06-runbook.md", ".qv-pipeline/docs/06-architecture.md",
     ],
 }
 
@@ -177,7 +177,7 @@ class DummyClient(LLMClient):
                         id=f"tu_{uuid.uuid4().hex[:8]}",
                         name="write_docs",
                         input={
-                            "path": "docs/03-stabilization-plan.md",
+                            "path": ".qv-pipeline/docs/03-stabilization-plan.md",
                             "content": "# Stabilization Plan\n\nDummy plan.\n",
                         },
                     ),
@@ -190,7 +190,7 @@ class DummyClient(LLMClient):
                         id=f"tu_{uuid.uuid4().hex[:8]}",
                         name="append_docs",
                         input={
-                            "path": "docs/03-change-log.md",
+                            "path": ".qv-pipeline/docs/03-change-log.md",
                             "content": "\n\n## Change Group 1\n\nExtracted dummy seam.\n",
                         },
                     ),
@@ -211,7 +211,7 @@ class DummyClient(LLMClient):
                         id=f"tu_{uuid.uuid4().hex[:8]}",
                         name="replace_docs_section",
                         input={
-                            "path": "docs/03-stabilization-plan.md",
+                            "path": ".qv-pipeline/docs/03-stabilization-plan.md",
                             "section_heading": "# Stabilization Plan",
                             "new_content": "Plan executed. Dummy seam extracted and verified.\n",
                         },
@@ -251,7 +251,7 @@ class DummyClient(LLMClient):
                         id=f"tu_{uuid.uuid4().hex[:8]}",
                         name="write_docs",
                         input={
-                            "path": "docs/04-domain.md",
+                            "path": ".qv-pipeline/docs/04-domain.md",
                             "content": "# Domain Model\n\nDummy domain.\n",
                         },
                     ),
@@ -259,7 +259,7 @@ class DummyClient(LLMClient):
                         id=f"tu_{uuid.uuid4().hex[:8]}",
                         name="write_docs",
                         input={
-                            "path": "docs/04-decisions.md",
+                            "path": ".qv-pipeline/docs/04-decisions.md",
                             "content": "# Decisions\n\nDummy decisions.\n",
                         },
                     ),
@@ -303,7 +303,7 @@ class DummyClient(LLMClient):
                         id=f"tu_{uuid.uuid4().hex[:8]}",
                         name="write_docs",
                         input={
-                            "path": "docs/05-security.md",
+                            "path": ".qv-pipeline/docs/05-security.md",
                             "content": "# Security Review\n\nDummy review.\n",
                         },
                     ),
@@ -315,7 +315,7 @@ class DummyClient(LLMClient):
                         id=f"tu_{uuid.uuid4().hex[:8]}",
                         name="write_docs",
                         input={
-                            "path": "docs/05-config.md",
+                            "path": ".qv-pipeline/docs/05-config.md",
                             "content": "# Config & Secrets\n\nDummy config.\n",
                         },
                     ),
@@ -323,7 +323,7 @@ class DummyClient(LLMClient):
                         id=f"tu_{uuid.uuid4().hex[:8]}",
                         name="write_docs",
                         input={
-                            "path": "docs/05-operations.md",
+                            "path": ".qv-pipeline/docs/05-operations.md",
                             "content": "# Operations\n\nDummy operations.\n",
                         },
                     ),
@@ -352,7 +352,7 @@ class DummyClient(LLMClient):
                     id=f"tu_{uuid.uuid4().hex[:8]}",
                     name="write_docs",
                     input={
-                        "path": f"docs/{phase}-fix.txt",
+                        "path": f".qv-pipeline/docs/{phase}-fix.txt",
                         "content": f"Addressed gate feedback for {phase}.\n",
                     },
                 ),
