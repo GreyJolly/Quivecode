@@ -33,7 +33,7 @@ and control the phase flow (ask_question, run_command, complete_phase).
 ## Precomputed orientation files
 
 The bundler may have generated the following files in condensed/.
-Prefer reading them over calling list_dir / read_file when they answer your question.
+If present, prefer reading them over calling list_dir / read_file when they answer your question.
 
 | File | Answers |
 |---|---|
@@ -415,6 +415,10 @@ def run_phase(
                     print("Review with: git status / git diff before approving.")
 
             if confirm_gate(phase_name):
+                if phase_name in ("03-stabilization", "04-refactoring", "05-production-hardening"):
+                    if not args.skip_bundle:
+                        print(f"[pipeline] rebundling orientation files after {phase_name}...")
+                        detect_and_run_bundle(root, condensed_dir)
                 state.completed_phases.append(phase_name)
                 state.current_phase = None
                 state.transcript = []
