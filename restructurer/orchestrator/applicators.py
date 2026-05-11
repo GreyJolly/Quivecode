@@ -76,7 +76,7 @@ def apply_code_changes(
     root: Path, changes: list[dict], phase: str
 ) -> tuple[list[str], list[str]]:
     applied, rejections = [], []
-    log_path = root / "docs" / ".code_changes.log"
+    log_path =  root / ".qv-pipeline" / "code_changes.log"
     log_path.parent.mkdir(exist_ok=True)
 
     for i, ch in enumerate(changes):

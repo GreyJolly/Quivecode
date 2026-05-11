@@ -13,7 +13,7 @@ Make the code easier to test and change without altering behavior. Every change 
 - `condensed/signatures.txt` — identify boundary interfaces without reading full bodies.
 
 ## Mindset
-Small, behavior-preserving changes only. After each meaningful change, the characterization suite must still pass. If it doesn't, revert and try a smaller step. The change log is the load-bearing artifact of this phase — it is what lets you and the human trust that nothing slipped.
+Small, behavior-preserving changes only. After each meaningful change, the characterization suite must still pass. If it doesn't, revert and try a smaller step.
 
 ## Investigation and Changes
 1. Identify hardcoded dependencies and side-effecting calls embedded in business logic.
@@ -21,7 +21,7 @@ Small, behavior-preserving changes only. After each meaningful change, the chara
 3. Separate orchestration from pure logic where the seam is obvious. Do not over-extract.
 4. Break circular dependencies if any were flagged in recon.
 5. Add or standardize structured logging at entry points and at integration boundaries. Logging changes must not alter control flow.
-6. Re-run the characterization suite after each change group. If it fails, revert that group.
+6. If tests fail after a change group, revert that group before continuing.
 
 ## Required Markdown Outputs
 - `docs/03-stabilization-plan.md` — what will be changed, what will explicitly *not* be changed, the order of edits, the verification strategy, the observability additions (log fields, metrics, sensitive-data rules). Brief — this is a plan, not a design doc.

@@ -15,5 +15,5 @@ def is_under_docs(root: Path, rel: str) -> bool:
         p = safe_path(root, rel)
     except ValueError:
         return False
-    docs = (root / "docs").resolve()
+    docs = (root / ".qv-pipeline" / "docs").resolve()
     return p == docs or docs in p.parents

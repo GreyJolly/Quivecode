@@ -12,13 +12,16 @@ Lock in current behavior as a regression baseline. This is the safety net every 
 ## Prerequisite
 Read the Test Stack section of `docs/01-recon.md` first. If framework, runner command, or file patterns are missing or unclear, emit a single `questions` entry asking the human for them before writing any tests. Do not guess.
 
+## Test Command
+Once the test runner command is confirmed, call `set_test_command` with the exact shell command. After this, every code change will automatically run tests and report pass/fail. This applies to the current phase and all later phases.
+
 ## Core danger
 A characterization suite that always passes against the current code is worthless. It must fail when behavior changes. The phase is not done until that's proven.
 
 ## Loop
 1. From `01-risks.md`, pick highest-risk behaviors first.
 2. Write test files via `code_changes` (write action), using the framework and path patterns from recon.
-3. Run the suite via the `commands` channel with the runner from recon. Iterate: fix tests until they pass against current code (not against desired behavior).
+3. The suite runs automatically after each code change. Review the pass/fail feedback. Iterate: fix tests until they pass against current code (not against desired behavior). If you need to run tests manually for any reason, use `run_command`.
 4. Cover happy path, edge cases, errors, state-dependent cases. Add concurrency/replay tests where recon flagged ordering or idempotency concerns.
 5. Use golden-master / approval snapshots for large or structured outputs.
 6. Mock external dependencies at the boundaries recon identified. Keep tests deterministic.

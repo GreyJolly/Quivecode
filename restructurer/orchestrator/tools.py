@@ -179,7 +179,7 @@ TOOLS = [
     },
     {
         "name": "run_command",
-        "description": "Request that the human run a bash command. You'll receive the output in the next turn.",
+        "description": "Request that the human run a bash command from the root of the project folder. You'll receive the output in the next turn.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -195,13 +195,24 @@ TOOLS = [
             "required": ["commands", "reason"],
         },
     },
+    {
+        "name": "set_test_command",
+        "description": "Save the shell command to run tests from the root of the project folder. After every subsequent code change, this command runs automatically and you'll see whether tests passed or failed.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "The shell command that runs the project's tests, e.g. 'pytest' or 'npm test'"}
+            },
+            "required": ["command"],
+        },
+    },
 ]
 
 # Tool categories for the runner to know how to handle results
 READ_TOOLS = {"read_file", "list_dir", "grep"}
 DOCS_TOOLS = {"write_docs", "replace_docs_section", "append_docs"}
 CODE_TOOLS = {"write_code", "delete_code", "rename_code"}
-CONTROL_TOOLS = {"complete_phase", "ask_question", "run_command"}
+CONTROL_TOOLS = {"complete_phase", "ask_question", "run_command", "set_test_command"}
 
 
 def run_tool(name: str, args: dict, root: Path) -> str:
@@ -217,6 +228,8 @@ def run_tool(name: str, args: dict, root: Path) -> str:
             p = safe_path(root, args["path"])
             if not p.is_file():
                 return f"ERROR: not a file: {args['path']}"
+            if p == (root / ".qv-pipeline" / "state.json"):
+                return "ERROR: Cannot read pipeline state file"
             data = p.read_bytes()
             if len(data) > MAX_FILE_BYTES:
                 return f"ERROR: file too large ({len(data)} bytes, max {MAX_FILE_BYTES}). Use grep."
@@ -380,6 +393,13 @@ def run_tool(name: str, args: dict, root: Path) -> str:
             dst.parent.mkdir(parents=True, exist_ok=True)
             src.rename(dst)
             return f"SUCCESS: Renamed {src_rel} -> {dst_rel}"
+
+        # Command tools
+        if name == "set_test_command":
+            test_path = root / ".qv-pipeline" / "test_command.txt"
+            test_path.parent.mkdir(parents=True, exist_ok=True)
+            test_path.write_text(args["command"])
+            return f"SUCCESS: Test command saved. It will run automatically after every code change."
 
         return f"ERROR: unknown tool {name}"
     except Exception as e:

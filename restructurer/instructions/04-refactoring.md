@@ -24,7 +24,7 @@ Splitting a module into multiple files is a common refactor here: emit `write` e
 3. Replace implicit rules (magic numbers, scattered conditionals) with named types, constants, or policy objects.
 4. Simplify complex branching and consolidate duplicated logic where it's safe.
 5. Add unit tests for any newly extracted pure logic — the characterization suite covers behavior at the boundary, but extracted units deserve direct tests too.
-6. Run characterization after each change group. Revert anything that breaks it.
+6. Tests run automatically after changes. Revert anything that breaks them.
 7. If a refactor surfaces a behavior change you believe is correct, stop and document it as a decision — do not slip it in.
 
 ## Required Markdown Outputs

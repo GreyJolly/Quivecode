@@ -12,7 +12,7 @@ class ClaudeClient(LLMClient):
     def chat(self, system, messages, tools):
         return self.client.messages.create(
             model=self.model,
-            max_tokens=8192,
+            max_tokens=16384,
             system=system,
             tools=tools,
             messages=messages,

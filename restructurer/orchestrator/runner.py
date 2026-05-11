@@ -63,7 +63,7 @@ Prefer reading them over calling list_dir / read_file when they answer your ques
 - When you call complete_phase, you must NOT call any other tools in the same turn
 - If you call ask_question or run_command, you should typically wait for the response before making more changes
 - Always verify your code changes compile/run by checking existing patterns in the codebase
-- Prefer condensed/ orientation files over direct tool calls where possible
+- Prefer condensed/orientation files over direct tool calls where possible
 """
 
 
@@ -100,8 +100,8 @@ def ask_human(prompt: str) -> str:
 
 
 def run_commands_via_human(commands: str, root: Path) -> str:
-    pending = root / "docs" / ".pending_commands.sh"
-    output  = root / "docs" / ".pending_output.txt"
+    pending = root / ".qv-pipeline" / "pending_commands.sh"
+    output  = root / ".qv-pipeline" / "pending_output.txt"
     pending.parent.mkdir(exist_ok=True)
     pending.write_text(commands)
     print(f"\n\033[1;36m[COMMANDS TO RUN]\033[0m written to {pending}")
@@ -238,7 +238,7 @@ def _build_initial_message(
     phase_name: str, instruction_file: Path, root: Path,
     completed: list[str], condensed_dir: Path,
 ) -> str:
-    docs_dir = root / "docs"
+    docs_dir = root / ".qv-pipeline" / "docs"
     docs_listing = (
         "\n".join(sorted(str(p.relative_to(root)) for p in docs_dir.rglob("*.md")))
         if docs_dir.exists() else "(no docs/ dir yet)"
@@ -310,6 +310,24 @@ def run_phase(
             if tool_name in READ_TOOLS:
                 print(f"  \033[0;34m[read]\033[0m {tool_name}({json.dumps(tool_input)})")
                 result = run_tool(tool_name, tool_input, root)
+                # Auto-run tests if configured
+                test_cmd_path = root / ".qv-pipeline" / "test_command.txt"
+                if test_cmd_path.exists():
+                    try:
+                        test_cmd = test_cmd_path.read_text().strip()
+                        proc = subprocess.run(
+                            test_cmd, shell=True, capture_output=True, text=True,
+                            timeout=120, cwd=str(root)
+                        )
+                        if proc.returncode == 0:
+                            result += "\n\n Tests passed."
+                        else:
+                            stderr_tail = (proc.stderr or proc.stdout)[-2000:]
+                            result += f"\n\n Tests failed (exit {proc.returncode}):\n{stderr_tail}"
+                    except subprocess.TimeoutExpired:
+                        result += "\n\n Tests timed out (>60s)."
+                    except Exception as e:
+                        result += f"\n\n Could not run tests: {e}"
                 tool_results.append({
                     "type": "tool_result",
                     "tool_use_id": tu.id,
@@ -329,7 +347,7 @@ def run_phase(
                 print(f"  \033[0;33m[code]\033[0m {tool_name}({json.dumps(tool_input)})")
                 result = run_tool(tool_name, tool_input, root)
                 # Log code changes
-                log_path = root / "docs" / ".code_changes.log"
+                log_path = root / ".qv-pipeline" / "code_changes.log"
                 log_path.parent.mkdir(exist_ok=True)
                 desc = f"{tool_name} {tool_input.get('path', tool_input.get('from', '?'))}"
                 with log_path.open("a") as f:
@@ -383,7 +401,7 @@ def run_phase(
         if phase_complete:
             # Gate check
             state.save(state_path)
-            log_path = root / "docs" / ".code_changes.log"
+            log_path = root / ".qv-pipeline" / "code_changes.log"
             if log_path.exists():
                 phase_changes = [
                     ln.split("\t", 1)[1].strip()
@@ -432,8 +450,8 @@ def main() -> None:
 
     root      = Path(args.root).resolve()
     instr_dir = Path(args.instructions).resolve()
-    state_path    = root / "docs" / ".pipeline_state.json"
-    condensed_dir = root / "condensed"
+    state_path    = root / ".qv-pipeline" / "state.json"
+    condensed_dir = root / ".qv-pipeline" / "condensed"
     state_path.parent.mkdir(exist_ok=True)
 
     if args.resume:
