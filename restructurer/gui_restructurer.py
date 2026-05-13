@@ -576,6 +576,7 @@ class MainWindow(QMainWindow):
         """Initialize the user interface."""
         self.setWindowTitle("Interactive Restructurer - Vibe-Code to Production")
         self.setGeometry(100, 100, 1600, 1000)
+        self.resize(1000, 800)
 
         # Set the application font globally
         app = QApplication.instance()
