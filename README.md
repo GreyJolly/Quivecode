@@ -1,182 +1,200 @@
-# Quivecode
+# Interactive Restructurer
 
-An LLM-driven pipeline that walks a prototype codebase through the steps needed to make it production-ready: reconnaissance, characterization testing, stabilization, refactoring, hardening, and release readiness.
+An LLM-driven, human-assisted automated refactoring tool. It orchestrates a multi-phase pipeline over a target codebase, using an LLM to explore, document, and modify source files, pausing at key points to request human review and approval.
 
-The orchestrator feeds one phase instruction file at a time to an LLM, lets the model explore the target repo via tool use, collects its outputs as Markdown artifacts under `docs/`, and pauses at human gates between phases. State is persisted so runs can be stopped and resumed at any point.
+## Project Structure
 
-The instruction files are the "program" the orchestrator executes. Editing them changes the pipeline's behavior without touching code.
+```
+.
+├── orchestrator/
+│   ├── runner.py          # Pipeline orchestrator and CLI entry point
+│   ├── tools.py           # Tool implementations (read, docs, code, control)
+│   ├── applicators.py     # Low-level file write/patch helpers
+│   ├── paths.py           # Path safety utilities
+│   └── bundle.py          # Orientation file pre-computation
+├── llms/
+│   ├── __init__.py        # Client registry
+│   ├── base.py            # LLMClient protocol
+│   ├── claude.py          # Anthropic Claude backend
+│   ├── gemini.py          # Google Gemini backend
+│   └── dummy.py           # Offline test client
+├── gui_restructurer.py    # PyQt5 GUI frontend
+└── interactive_restructurer.py  # GUI launch shim
+```
 
-## Phases
+## Requirements
 
-| # | Phase | Outputs | Code changes | Gate |
-|---|---|---|---|---|
-| 0 | Intake | `00-project-brief.md`, `00-phase-status.md` | no | Scope confirmed |
-| 1 | Reconnaissance | `01-recon.md`, `01-risks.md` | no | System understood, P0/P1 risks triaged |
-| 2 | Characterization | `02-test-strategy.md`, `02-scenarios.md`, `02-mutation-report.md` | no | Baselines approved + mutation check passes |
-| 3 | Stabilization | `03-stabilization-plan.md`, `03-change-log.md` | yes | Seams added, characterization still passes |
-| 4 | Refactoring | `04-domain.md`, `04-decisions.md` | yes | Domain model approved, characterization still passes |
-| 5 | Hardening | `05-security.md`, `05-config.md`, `05-operations.md` | yes | P0 security resolved or explicitly accepted |
-| 6 | Release | `06-release-checklist.md`, `06-runbook.md`, `06-architecture.md` | no | Human signs go/no-go |
+### Core (CLI)
 
-17 files total across all phases. Each phase reads the prior phase outputs before doing its own work.
-
-## Install
-
-```bash
+```
 pip install -r requirements.txt
 ```
 
-Python 3.10+.
+- `anthropic>=0.92.0`
+- `google-genai>=1.71.0`
+- `openai>=2.31`
 
-## Usage
-
-Run against a target repo:
-
-```bash
-export ANTHROPIC_API_KEY=sk-...
-python interactive_restructurer.py \
-    --root /path/to/target/repo \
-    --instructions /path/to/instructions \
-    --llm claude
-```
-
-Resume a stopped run:
+Set the relevant API key in your environment before running:
 
 ```bash
-python interactive_restructurer.py \
-    --root /path/to/target/repo \
-    --instructions /path/to/instructions \
-    --resume
+# Claude
+export ANTHROPIC_API_KEY="sk-ant-..."
+
+# Gemini
+export GOOGLE_API_KEY="AIza..."
 ```
 
-State is stored in `<root>/docs/.pipeline_state.json`. Without `--resume`, the script asks before overwriting existing state.
+For a persistent setup, add the relevant line to your shell profile (`~/.bashrc`, `~/.zshrc`, etc.).
 
-### Flags
+### GUI (additional)
 
-| Flag | Default | Meaning |
+```
+pip install -r gui_requirements.txt
+```
+
+- `PyQt5>=5.15.18`
+
+## Pipeline Phases
+
+The pipeline runs the following phases in order. Each phase reads instruction Markdown files from a directory you supply.
+
+| Phase | Key | Description |
 |---|---|---|
-| `--root` | required | Target repository root |
-| `--instructions` | required | Directory containing the phase instruction `.md` files |
-| `--llm` | `claude` | LLM backend: `claude`, `gemini`, `llmgateway`, `webchat`, `dummy` |
-| `--model` | client default | Model name passed to the client |
-| `--resume` | off | Continue from saved state instead of starting fresh |
-| `--keep-tool-turns` | `5` | Number of recent tool-using turns to keep verbatim; older `tool_result` payloads are elided to save context |
-| `--skip-bundle` | off | Skip precomputed orientation file generation |
-| `--bundle-module` | auto-detect | Force a specific bundle module: `nextjs`, `generic-jsts`, `python` |
+| Intake | `00-intake` | Project brief and initial orientation |
+| Reconnaissance | `01-reconnaissance` | Codebase exploration and risk identification |
+| Characterization | `02-characterization` | Test strategy and mutation analysis |
+| Stabilization | `03-stabilization` | Seam extraction and change logging |
+| Refactoring | `04-refactoring` | Domain modelling and structural changes |
+| Hardening | `05-hardening` | Security, config, and operations review |
+| Release | `06-release` | Release checklist and runbook generation |
 
-### How a phase runs
+After phases `03`, `04`, and `05`, the pipeline re-runs the bundler to update orientation files before continuing.
 
-1. The orchestrator builds an initial user message containing the phase name, completed phases, a listing of prior `docs/*.md` outputs, condensed orientation files, and the full text of the phase instruction file.
-2. The LLM is given three tools — `read_file`, `list_dir`, `grep` — and uses them to explore the target repo on demand.
-3. Each assistant turn must end with a fenced JSON block:
+Human gate checks occur at the end of every phase. You must explicitly approve or reject before the next phase begins. If you reject, the LLM receives your feedback and reworks the phase.
 
-```json
-{
-  "docs": {"docs/path.md": "content"},
-  "docs_patches": [{"path": "docs/existing.md", "patch": [
-    {"type": "replace_section", "section_heading": "## Overview", "content": "..."},
-    {"type": "append", "content": "\n## New Section\n..."}
-  ]}],
-  "code_changes": [
-    {"action": "write",  "path": "src/foo.py", "content": "..."},
-    {"action": "delete", "path": "src/old.py"},
-    {"action": "rename", "from": "src/a.py", "to": "src/b.py"}
-  ],
-  "questions": ["question for the human"],
-  "commands": "bash script or empty string",
-  "done": false
-}
+## CLI Usage
+
+```
+python -m orchestrator.runner --root <project-root> --instructions <instructions-dir> [options]
 ```
 
-4. The orchestrator writes docs, applies code changes, asks questions interactively, and runs commands via the human.
-5. When `done: true`, the orchestrator summarizes code changes and presents the gate. Rejection loops the model back with feedback attached.
-6. After approval, the phase is recorded as complete and the next phase starts with a fresh transcript.
+| Argument | Description |
+|---|---|
+| `--root` | Path to the project root to be refactored |
+| `--instructions` | Directory containing phase instruction `.md` files |
+| `--llm` | LLM backend: `claude`, `gemini`, `llmgateway`, `dummy`, `webchat` (default: `claude`) |
+| `--model` | Override the default model for the selected backend |
+| `--resume` | Resume from an existing saved state |
+| `--keep-tool-turns` | Number of recent tool-using turns to keep verbatim in context (default: `5`) |
+| `--skip-bundle` | Skip orientation file generation |
+| `--bundle-module` | Force a specific bundler module |
 
-## Web chat mode
-
-`--llm webchat` lets you run the pipeline through any browser-based chat UI (ChatGPT, Gemini, Claude.ai, etc.) without an API key.
-
-On each LLM turn the orchestrator prints the full prompt — system prompt, available tools, and conversation history — formatted for copy-paste. You paste it into the web UI, copy the assistant's reply, paste it back into the terminal, and type `END` on its own line. The orchestrator parses tool calls and structured JSON from the reply and continues the pipeline identically to any other client.
-
-The assistant is instructed to emit tool calls in a fenced block:
-```[
-  {"name": "read_file", "input": {"path": "src/main.py"}}
-]```
-
+**Example:**
 
 ```bash
-python interactive_restructurer.py \
-    --root /path/to/target/repo \
-    --instructions /path/to/instructions \
-    --llm webchat
+python -m orchestrator.runner \
+  --root ./my-service \
+  --instructions ./instructions \
+  --llm claude \
+  --resume
 ```
 
-## Bundle modules
+State is persisted to `<project-root>/.qv-pipeline/state.json` after every turn. If the process is interrupted, use `--resume` to continue from where it left off.
 
-Before any phase runs, the bundler precomputes orientation files into `<root>/condensed/` so the LLM can orient itself without chaining many tool calls.
+### Human Interaction (CLI)
 
-| Module | Detected by | Generates |
+During a run, the terminal will pause and prompt you in three situations:
+
+- **`[HUMAN INPUT]`** — The LLM has asked a question. Enter your answer, then type `EOF` on a line by itself to submit.
+  > [!WARNING]
+  > Always review the contents of `pendingcommands.sh` before executing it. The command was generated by an LLM and may produce unintended side effects. Run it only when you have verified it is safe and correct for your environment.
+
+  Run the command manually and paste the output into `.qv-pipeline/pendingoutput.txt`, then press Enter.
+- **`[GATE]`** — End-of-phase approval. Enter `y` to approve and advance, or `n` to reject and provide feedback.
+
+### LLM Backends
+
+| Backend | Default Model | Notes |
 |---|---|---|
-| `nextjs` | `package.json` with `next` dependency | `filemap.txt`, `signatures.txt`, `deps.txt`, `routes.txt`, `allroutes.txt`, `allcomponents.txt`, `allhooks.txt`, `alllibs.txt`, `allstyles.txt` |
-| `generic-jsts` | `package.json` or `tsconfig.json` | `filemap.txt`, `signatures.txt`, `deps.txt` |
-| `python` | `*.py` files or `pyproject.toml` | `filemap.txt`, `signatures.txt`, `deps.txt` |
+| `claude` | `claude-opus-4-5` | Requires `ANTHROPIC_API_KEY` |
+| `gemini` | `gemini-2.5-flash` | Requires Google API key |
+| `llmgateway` | `zaiglm-4.7-flash` | Custom gateway |
+| `dummy` | — | Offline; runs the full pipeline without API calls, for testing |
+| `webchat` | — | Relay mode; manually copy prompts to any chat UI |
 
-Use `--skip-bundle` to skip this step, or `--bundle-module <name>` to force a specific module.
+## GUI Usage
 
-## Human intervention
+```
+python -m interactive_restructurer
+```
 
-Three things require human intervention:
+Or directly:
 
-- **Questions** the model can't answer from the repo. Asked inline; type the answer and end with `EOF` on its own line.
-- **Commands** the model wants run (test suites, security scanners, mutation experiments). The orchestrator writes them to `docs/.pending_commands.sh`. Run them and capture output to `docs/.pending_output.txt`:
-  ```bash
-  bash docs/.pending_commands.sh > docs/.pending_output.txt 2>&1
-  ```
-  Then press Enter in the orchestrator. The output is fed back to the model on the next turn.
-- **Gate approvals** between phases. `y` to approve, `n` to reject with feedback.
+```
+python gui_restructurer.py
+```
 
-## Testing without an API key
+### Setup
 
-Use the dummy client to walk the entire pipeline end-to-end:
+1. **Project Root** — Click Browse and select the directory to refactor.
+2. **Instructions Directory** — Click Browse and select the directory containing phase `.md` files.
+3. **LLM** — Select a backend from the dropdown.
+4. **Model** — Optionally override the default model name.
+5. **Resume** — Check this box to continue from a saved state.
+6. **Skip Bundle** — Check to skip orientation file pre-computation.
+7. **Keep Tool Turns** — Number of recent tool turns kept verbatim in context (default: `5`).
+
+Click **Start** to begin. Use **Pause / Resume** and **Stop** at any time.
+
+### Interface Panels
+
+| Panel | Description |
+|---|---|
+| Log | Colour-coded pipeline output: phases, LLM text, tool calls, errors |
+| Tool Calls | Live list of every tool invoked, with type and arguments |
+| Code Changes | Files written, deleted, or renamed during the run; double-click to view |
+| Docs | Documentation files created or updated; double-click to view |
+
+### Human Interaction (GUI)
+
+The input area at the bottom of the window activates whenever the pipeline needs a response:
+
+- **Question** — A free-text field appears. Type your answer and click Submit.
+- **Command** — The requested command is shown in the input area.
+  > [!WARNING]
+  > Review the command before executing. It is LLM-generated and may have unintended side effects. Edit it in the input field if needed before clicking **Run**.
+- **Gate check** — **Approve** and **Reject** buttons appear. If you reject, a text field opens for feedback.
+
+## Pipeline Artifacts
+
+All pipeline output is written under `<project-root>/.qv-pipeline/`:
+
+```
+.qv-pipeline/
+├── state.json          # Persistent pipeline state and transcript
+├── docs/               # Phase documentation produced by the LLM
+├── condensed/          # Pre-computed orientation files (file map, signatures, deps)
+├── codechanges.log     # Log of every file written, deleted, or renamed
+├── testcommand.txt     # Configured test command (auto-run after code changes)
+└── raw/                # Raw tool outputs for traceability
+```
+
+## Setting a Test Command
+
+During the `02-characterization` phase the LLM may invoke `settestcommand` to register a shell command (e.g. `pytest` or `npm test`). Once set, this command runs automatically after every subsequent code change, and the pass/fail result is fed back to the LLM.
+
+You can also set it manually by writing the command to `.qv-pipeline/testcommand.txt`.
+
+## Typical Workflow
 
 ```bash
-python interactive_restructurer.py \
-    --root /tmp/test-repo \
-    --instructions ./instructions \
-    --llm dummy
+# 1. Run the pipeline from scratch
+python -m orchestrator.runner --root ./my-service --instructions ./instructions --llm claude
+
+# 2. If interrupted, resume
+python -m orchestrator.runner --root ./my-service --instructions ./instructions --llm claude --resume
+
+# 3. Review changes at any time
+git diff
+cat .qv-pipeline/codechanges.log
 ```
-
-The dummy exercises the tool loop, writes placeholder artifacts, asks one question (phase 01), requests one shell command (phase 02), and reports `done` at each gate. This is the recommended way to validate the orchestrator after editing instruction files or adding a new LLM client.
-
-## Adding a new LLM provider
-
-1. Create `llms/<provider>.py` implementing `LLMClient.chat`. The return value must have a `.content` list of blocks with `.type` of `"text"` or `"tool_use"`. See `llms/base.py` for the dataclasses and `llms/dummy.py` for a reference implementation.
-2. Add a branch in `llms/__init__.py:get_client`.
-3. Test with `--llm <provider> --root /tmp/test-repo --instructions ./instructions`.
-
-## Adding a new bundle module
-
-1. Create `orchestrator/bundle/<name>.py` subclassing `BundleModule` and implementing `detect` and `run`.
-2. Add an instance to `BUNDLE_MODULES` in `orchestrator/bundle/__init__.py`. More specific modules go first.
-
-## Editing the pipeline
-
-The phase instruction files are designed to be edited. Each one frames the *question* the model should answer rather than a rigid template, with explicit "anti-patterns to avoid" sections targeting common LLM failure modes.
-
-If you change which files a phase produces, also update `PHASE_OUTPUTS` in `llms/dummy.py`.
-
-If you add or remove a phase, update `PHASES` in `orchestrator/runner.py`.
-
-## State file
-
-`docs/.pipeline_state.json` contains:
-
-```json
-{
-  "completed_phases": ["00-intake", "01-reconnaissance"],
-  "current_phase": "02-characterization",
-  "transcript": [ "..." ]
-}
-```
-
-The transcript is reset each time a phase completes, keeping the file bounded in size. Deleting the file resets the run.
