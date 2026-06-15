@@ -6,53 +6,62 @@ An LLM-driven, human-assisted automated refactoring tool. It orchestrates a mult
 
 ```
 .
-├── orchestrator/
-│   ├── runner.py          # Pipeline orchestrator and CLI entry point
-│   ├── tools.py           # Tool implementations (read, docs, code, control)
-│   ├── applicators.py     # Low-level file write/patch helpers
-│   ├── paths.py           # Path safety utilities
-│   └── bundle.py          # Orientation file pre-computation
-├── llms/
-│   ├── __init__.py        # Client registry
-│   ├── base.py            # LLMClient protocol
-│   ├── claude.py          # Anthropic Claude backend
-│   ├── gemini.py          # Google Gemini backend
-│   └── dummy.py           # Offline test client
-├── gui_restructurer.py    # PyQt5 GUI frontend
-└── interactive_restructurer.py  # GUI launch shim
+├── README.md
+├── requirements.txt
+├── gui_requirements.txt
+└── restructurer/
+    ├── orchestrator/
+    │   ├── runner.py          # Pipeline orchestrator and CLI entry point
+    │   ├── tools.py           # Tool implementations (read, docs, code, control)
+    │   ├── applicators.py     # Low-level file write/patch helpers
+    │   ├── paths.py           # Path safety utilities
+    │   └── bundle.py          # Orientation file pre-computation
+    ├── llms/
+    │   ├── __init__.py        # Client registry
+    │   ├── base.py            # LLMClient protocol
+    │   ├── claude.py          # Anthropic Claude backend
+    │   ├── gemini.py          # Google Gemini backend
+    │   └── dummy.py           # Offline test client
+    ├── instructions/          # Default instruction files
+    │   └── ...
+    ├── gui_restructurer.py    # PyQt5 GUI frontend
+    └── interactive_restructurer.py  # GUI launch shim
 ```
 
-## Requirements
+## Getting Started
 
-### Core (CLI)
+Requires Python 3.10+.
 
-```
-pip install -r requirements.txt
-```
-
-- `anthropic>=0.92.0`
-- `google-genai>=1.71.0`
-- `openai>=2.31`
-
-Set the relevant API key in your environment before running:
-
+Clone and enter the repo
 ```bash
-# Claude
-export ANTHROPIC_API_KEY="sk-ant-..."
-
-# Gemini
-export GOOGLE_API_KEY="AIza..."
+git clone https://github.com/GreyJolly/Quivecode.git
+cd Quivecode
 ```
 
-For a persistent setup, add the relevant line to your shell profile (`~/.bashrc`, `~/.zshrc`, etc.).
-
-### GUI (additional)
-
-```
-pip install -r gui_requirements.txt
+Create and activate a virtual environment
+```bash
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
 ```
 
-- `PyQt5>=5.15.18`
+Install dependencies
+```bash
+pip install -r requirements.txt      # Needed for both CLI and GUI
+pip install -r gui_requirements.txt  # Needed for GUI only
+```
+
+Set your API key depending on the model you need to use
+```bash
+export ANTHROPIC_API_KEY="sk-ant-..."  # Claude
+export GOOGLE_API_KEY="AIza..."        # Gemini
+```
+
+Launch the GUI (run from the project root)
+```bash
+python -m restructurer.interactive_restructurer
+```
+
+See [CLI Usage](#cli-usage) for launching the CLI.
 
 ## Pipeline Phases
 
@@ -75,13 +84,13 @@ Human gate checks occur at the end of every phase. You must explicitly approve o
 ## CLI Usage
 
 ```
-python -m orchestrator.runner --root <project-root> --instructions <instructions-dir> [options]
+python -m restructurer.orchestrator.runner --root <project-root> --instructions <instructions-dir> [options]
 ```
 
 | Argument | Description |
 |---|---|
 | `--root` | Path to the project root to be refactored |
-| `--instructions` | Directory containing phase instruction `.md` files |
+| `--instructions` | Directory containing phase instruction `.md` files (default instructions are present in the "instructions" directory)|
 | `--llm` | LLM backend: `claude`, `gemini`, `llmgateway`, `dummy`, `webchat` (default: `claude`) |
 | `--model` | Override the default model for the selected backend |
 | `--resume` | Resume from an existing saved state |
@@ -92,7 +101,7 @@ python -m orchestrator.runner --root <project-root> --instructions <instructions
 **Example:**
 
 ```bash
-python -m orchestrator.runner \
+python -m restructurer.orchestrator.runner \
   --root ./my-service \
   --instructions ./instructions \
   --llm claude \
@@ -118,27 +127,27 @@ During a run, the terminal will pause and prompt you in three situations:
 | Backend | Default Model | Notes |
 |---|---|---|
 | `claude` | `claude-opus-4-5` | Requires `ANTHROPIC_API_KEY` |
-| `gemini` | `gemini-2.5-flash` | Requires Google API key |
+| `gemini` | `gemini-2.5-flash` | Requires `GOOGLE_API_KEY` |
 | `llmgateway` | `zaiglm-4.7-flash` | Custom gateway |
 | `dummy` | — | Offline; runs the full pipeline without API calls, for testing |
 | `webchat` | — | Relay mode; manually copy prompts to any chat UI |
 
 ## GUI Usage
 
-```
-python -m interactive_restructurer
+```bash
+python -m restructurer.interactive_restructurer
 ```
 
 Or directly:
 
-```
-python gui_restructurer.py
+```bash
+python restructurer/gui_restructurer.py
 ```
 
 ### Setup
 
 1. **Project Root** — Click Browse and select the directory to refactor.
-2. **Instructions Directory** — Click Browse and select the directory containing phase `.md` files.
+2. **Instructions Directory** — Click Browse and select the directory containing phase `.md` files. The provided instructions are selected by default.
 3. **LLM** — Select a backend from the dropdown.
 4. **Model** — Optionally override the default model name.
 5. **Resume** — Check this box to continue from a saved state.
@@ -162,10 +171,10 @@ The input area at the bottom of the window activates whenever the pipeline needs
 
 - **Question** — A free-text field appears. Type your answer and click Submit.
 - **Command** — The requested command is shown in the input area.
-  
+
 > [!WARNING]
 > Review the command before executing. It is LLM-generated and may have unintended side effects. Edit it in the input field if needed before clicking **Run**.
-  
+
 - **Gate check** — **Approve** and **Reject** buttons appear. If you reject, a text field opens for feedback.
 
 ## Pipeline Artifacts
@@ -191,13 +200,13 @@ You can also set it manually by writing the command to `.qv-pipeline/testcommand
 ## Typical Workflow
 
 ```bash
-# 1. Run the pipeline from scratch
-python -m orchestrator.runner --root ./my-service --instructions ./instructions --llm claude
+# Run the pipeline from scratch
+python -m restructurer.orchestrator.runner --root ./my-service --instructions ./instructions --llm claude
 
-# 2. If interrupted, resume
-python -m orchestrator.runner --root ./my-service --instructions ./instructions --llm claude --resume
+# If interrupted, resume
+python -m restructurer.orchestrator.runner --root ./my-service --instructions ./instructions --llm claude --resume
 
-# 3. Review changes at any time
+# Review changes at any time
 git diff
 cat .qv-pipeline/codechanges.log
 ```
